@@ -1,0 +1,774 @@
+"""Rule-based invoice field extraction with per-field confidence.
+
+This module does not use a language model. It looks for labelled lines, validates
+what it finds, and reports how strong the evidence was for each field.
+
+Reading the output
+------------------
+Every field carries a ``confidence`` in ``[0.0, 1.0]`` and an ``evidence`` string
+(the line or rule that produced it). Confidence is a **rule-strength score, not a
+calibrated probability**: ``0.9`` means "an explicit ``Total due:`` label matched a
+single amount on the same line", not "90% of documents like this are correct".
+
+The extractor is deliberately allowed to return ``value=None``. If the tax amount
+is not stated, or the day/month order is ambiguous, the field is left empty or
+flagged instead of guessed. :attr:`Invoice.needs_review` is ``True`` whenever a
+required field (vendor, invoice number, date, total) is missing or scored below
+:data:`REVIEW_THRESHOLD`, which is the signal an automated pipeline should act on.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date as date_class
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .extract import extract_text
+from .tables import parse_number
+
+__all__ = [
+    "CONFIDENCE_NOTE",
+    "Invoice",
+    "InvoiceField",
+    "REQUIRED_FIELDS",
+    "REVIEW_THRESHOLD",
+    "extract_invoice",
+    "extract_invoice_from_text",
+]
+
+REVIEW_THRESHOLD = 0.6
+REQUIRED_FIELDS: Tuple[str, ...] = ("vendor", "invoice_no", "date", "total")
+CONFIDENCE_NOTE = (
+    "confidence is a rule-strength score in [0, 1], not a calibrated probability"
+)
+
+
+@dataclass
+class InvoiceField:
+    """One extracted field with its evidence and rule-strength score."""
+
+    name: str
+    value: Any
+    confidence: float
+    evidence: str = ""
+    note: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.value is not None and self.confidence >= REVIEW_THRESHOLD
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "value": self.value,
+            "confidence": round(self.confidence, 2),
+            "evidence": self.evidence,
+            "note": self.note,
+        }
+
+
+@dataclass
+class Invoice:
+    """Extracted invoice fields plus an explicit review flag."""
+
+    fields: Dict[str, InvoiceField]
+    warnings: List[str] = field(default_factory=list)
+    text_length: int = 0
+    source: str = ""
+
+    @property
+    def needs_review(self) -> bool:
+        """True when a required field is missing or scored below the threshold."""
+        for name in REQUIRED_FIELDS:
+            item = self.fields.get(name)
+            if item is None or item.value is None or item.confidence < REVIEW_THRESHOLD:
+                return True
+        return False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "source": self.source,
+            "text_length": self.text_length,
+            "needs_review": self.needs_review,
+            "confidence_note": CONFIDENCE_NOTE,
+            "fields": {name: item.to_dict() for name, item in self.fields.items()},
+            "warnings": list(self.warnings),
+        }
+
+
+# --------------------------------------------------------------------------- #
+# Public API
+# --------------------------------------------------------------------------- #
+
+
+def extract_invoice(path: Any, pdf_engine: str = "native") -> Invoice:
+    """Extract text from ``path`` and run the invoice rules over it."""
+    extraction = extract_text(path, pdf_engine=pdf_engine)
+    invoice = extract_invoice_from_text(extraction.text)
+    invoice.source = str(path)
+    invoice.warnings.extend(extraction.warnings)
+    return invoice
+
+
+def extract_invoice_from_text(text: str) -> Invoice:
+    """Run the invoice rules over already-extracted ``text``."""
+    lines = text.splitlines()
+    warnings: List[str] = []
+
+    fields: Dict[str, InvoiceField] = {
+        "vendor": _vendor(lines),
+        "invoice_no": _invoice_number(lines),
+        "date": _document_date(lines),
+        "currency": _currency(lines, warnings),
+        "total": _total(lines, warnings),
+    }
+    tax_field, rate_field = _tax(lines)
+    fields["tax"] = tax_field
+    fields["tax_rate"] = rate_field
+    fields["line_items"] = _line_items(lines)
+
+    if fields["vendor"].value is not None and not fields["vendor"].note:
+        fields["vendor"].note = "vendor names are heuristic; check the source document"
+    if tax_field.value is None and rate_field.value is not None:
+        warnings.append(
+            "A tax rate was found but no tax amount; the amount was not calculated "
+            "because the taxable base is unknown."
+        )
+    if (
+        tax_field.value is not None
+        and fields["total"].value is not None
+        and tax_field.value > fields["total"].value
+    ):
+        warnings.append(
+            "The tax amount is larger than the total; one of them is probably wrong."
+        )
+
+    return Invoice(fields=fields, warnings=warnings, text_length=len(text))
+
+
+# --------------------------------------------------------------------------- #
+# Shared helpers
+# --------------------------------------------------------------------------- #
+
+_DATE_LIKE = re.compile(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}")
+_AMOUNT_TOKEN = re.compile(
+    r"(?:[$€£₹¥]\s*)?\(?-?(?:\d[\d,\u00a0]*(?:\.\d+)?|\.\d+)\)?"
+)
+_RATE = re.compile(r"(\d{1,2}(?:\.\d+)?)\s*%")
+_MONTHS = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "sept": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+_MONTH_PATTERN = (
+    r"(jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)[a-z]*\.?,?"
+)
+
+
+def _amount_matches(line: str) -> List[Tuple[float, int]]:
+    """Amounts on ``line`` as ``(value, start_index)``, dates and rates removed."""
+    cleaned = _DATE_LIKE.sub(lambda match: " " * len(match.group(0)), line)
+    matches: List[Tuple[float, int]] = []
+    for match in _AMOUNT_TOKEN.finditer(cleaned):
+        if cleaned.startswith("%", match.end()):
+            continue  # a rate, handled separately
+        value = parse_number(match.group(0))
+        if value is not None:
+            matches.append((value, match.start()))
+    return matches
+
+
+def _first_number_after(line: str, position: int) -> Optional[float]:
+    """First amount that starts at or after ``position`` on ``line``."""
+    matches = _amount_matches(line)
+    for value, start in matches:
+        if start >= position:
+            return value
+    return None
+
+
+def _clean(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip(" \t:;,-#")
+
+
+def _missing(name: str, note: str = "") -> InvoiceField:
+    return InvoiceField(name=name, value=None, confidence=0.0, evidence="", note=note)
+
+
+# --------------------------------------------------------------------------- #
+# Vendor
+# --------------------------------------------------------------------------- #
+
+_VENDOR_LABEL = re.compile(
+    r"^(?:bill(?:ed)?\s*from|invoiced?\s*by|issued\s*by|from|supplier|vendor|seller|company)"
+    r"\s*[:\-]\s*(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_NOT_VENDOR_LINE = re.compile(
+    r"invoice|inv[ -]?no|date|total|amount|tax|vat|gst|subtotal|due|bill\s*to|ship\s*to|"
+    r"customer|client|phone|fax|email|www\.|https?:|@",
+    re.IGNORECASE,
+)
+
+
+def _vendor(lines: Sequence[str]) -> InvoiceField:
+    non_empty = [(index, line.strip()) for index, line in enumerate(lines) if line.strip()]
+
+    for position, (_, line) in enumerate(non_empty[:40]):
+        match = _VENDOR_LABEL.match(line)
+        if match is None:
+            continue
+        rest = _clean(match.group("rest"))
+        if rest:
+            return InvoiceField(
+                name="vendor",
+                value=rest,
+                confidence=0.9,
+                evidence=line,
+                note="matched an explicit vendor/supplier label",
+            )
+        if position + 1 < len(non_empty):
+            following = _clean(non_empty[position + 1][1])
+            if following and not _NOT_VENDOR_LINE.search(following):
+                return InvoiceField(
+                    name="vendor",
+                    value=following,
+                    confidence=0.8,
+                    evidence=f"{line} / {following}",
+                    note="label was on its own line; used the next line",
+                )
+
+    for _, line in non_empty[:5]:
+        candidate = _clean(line)
+        if not candidate or _NOT_VENDOR_LINE.search(candidate):
+            continue
+        if len(candidate) < 2 or len(candidate) > 80:
+            continue
+        digits = sum(character.isdigit() for character in candidate)
+        confidence = 0.5
+        note = "no vendor label found; used the first non-label line"
+        if digits > len(candidate) / 3:
+            confidence = 0.35
+            note = "no vendor label found and the first line looks like an address or ID"
+        return InvoiceField(
+            name="vendor",
+            value=candidate,
+            confidence=confidence,
+            evidence=line,
+            note=note,
+        )
+
+    return _missing("vendor", "no vendor-like line found in the first lines")
+
+
+# --------------------------------------------------------------------------- #
+# Invoice number
+# --------------------------------------------------------------------------- #
+
+_INVOICE_LABELLED = re.compile(
+    r"\b(?:invoice|inv)\s*(?:no\.?|number|num|nr\.?|#|id)?\s*[:#\-]?\s*"
+    r"([A-Za-z0-9][A-Za-z0-9._/\-]{1,29})",
+    re.IGNORECASE,
+)
+_INVOICE_PREFIXED = re.compile(r"\b(?:inv|invoice)[-_. ]?[A-Z0-9][A-Z0-9._/\-]{2,29}\b", re.IGNORECASE)
+_INVOICE_LOOSE = re.compile(r"\binvoice\b\s*[:#\-]?\s*([A-Za-z0-9][A-Za-z0-9._/\-]{2,29})", re.IGNORECASE)
+_REJECTED_NUMBERS = {
+    "date",
+    "no",
+    "number",
+    "num",
+    "nr",
+    "id",
+    "total",
+    "amount",
+    "due",
+    "to",
+    "from",
+    "for",
+    "ref",
+    "page",
+    "status",
+}
+
+
+def _looks_like_invoice_number(value: str) -> bool:
+    value = value.strip(" .,:;#-")
+    if not value or len(value) > 30:
+        return False
+    if not any(character.isdigit() for character in value):
+        return False
+    if value.lower().strip(".") in _REJECTED_NUMBERS:
+        return False
+    if _DATE_LIKE.fullmatch(value):
+        return False
+    return True
+
+
+def _invoice_number(lines: Sequence[str]) -> InvoiceField:
+    for line in lines:
+        match = _INVOICE_LABELLED.search(line)
+        if match is None:
+            continue
+        value = match.group(1)
+        start = match.start(1)
+        if start > 0 and line[start - 1] in "-_/.":
+            # The label pattern matched the tail of an identifier such as
+            # "INV-2026-001"; take the whole token instead of "2026-001".
+            token_start = start
+            while token_start > 0 and not line[token_start - 1].isspace():
+                token_start -= 1
+            value = line[token_start:start] + value
+        if _looks_like_invoice_number(value):
+            return InvoiceField(
+                name="invoice_no",
+                value=value.strip(" .,:;#-"),
+                confidence=0.9,
+                evidence=line.strip(),
+                note="matched an explicit invoice number label",
+            )
+
+    for line in lines:
+        match = _INVOICE_PREFIXED.search(line)
+        if match is not None and _looks_like_invoice_number(match.group(0)):
+            return InvoiceField(
+                name="invoice_no",
+                value=match.group(0).strip(" .,:;#-"),
+                confidence=0.8,
+                evidence=line.strip(),
+                note="found an INV-... style identifier",
+            )
+
+    for line in lines:
+        match = _INVOICE_LOOSE.search(line)
+        if match is not None and _looks_like_invoice_number(match.group(1)):
+            return InvoiceField(
+                name="invoice_no",
+                value=match.group(1).strip(" .,:;#-"),
+                confidence=0.55,
+                evidence=line.strip(),
+                note="only a loose 'invoice ...' match; verify this value",
+            )
+
+    return _missing("invoice_no", "no invoice number with a digit was found")
+
+
+# --------------------------------------------------------------------------- #
+# Date
+# --------------------------------------------------------------------------- #
+
+
+def _make_date(year: int, month: int, day: int) -> Optional[str]:
+    if year < 100:
+        year += 2000
+    try:
+        return date_class(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def _date_candidates(lines: Sequence[str]) -> List[Tuple[float, str, str, str]]:
+    """All date candidates as ``(score, iso_date, evidence, note)``."""
+    candidates: List[Tuple[float, str, str, str]] = []
+
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        low = stripped.lower()
+        is_date_line = "date" in low
+        due_only = "due date" in low and "invoice date" not in low
+
+        for match in re.finditer(r"\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b", stripped):
+            iso = _make_date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            if iso:
+                candidates.append((_date_score(0.9, is_date_line, due_only), iso, stripped, ""))
+
+        for match in re.finditer(
+            r"\b(\d{1,2})[ \t]+" + _MONTH_PATTERN + r"[ \t]+(\d{4})\b", stripped, re.IGNORECASE
+        ):
+            iso = _make_date(int(match.group(3)), _MONTHS[match.group(2).lower()], int(match.group(1)))
+            if iso:
+                candidates.append((_date_score(0.9, is_date_line, due_only), iso, stripped, ""))
+
+        for match in re.finditer(
+            r"\b" + _MONTH_PATTERN + r"[ \t]+(\d{1,2}),?[ \t]+(\d{4})\b", stripped, re.IGNORECASE
+        ):
+            iso = _make_date(int(match.group(3)), _MONTHS[match.group(1).lower()], int(match.group(2)))
+            if iso:
+                candidates.append((_date_score(0.9, is_date_line, due_only), iso, stripped, ""))
+
+        for match in re.finditer(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})\b", stripped):
+            first, second, year_raw = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            year = year_raw + 2000 if year_raw < 100 else year_raw
+            if first > 12 and second <= 12:
+                iso = _make_date(year, second, first)
+                note = ""
+                confidence = 0.85
+            elif second > 12 and first <= 12:
+                iso = _make_date(year, first, second)
+                note = ""
+                confidence = 0.85
+            elif first <= 12 and second <= 12:
+                iso = _make_date(year, second, first)
+                note = "day/month order is ambiguous; assumed DD/MM/YYYY"
+                confidence = 0.4
+            else:
+                continue
+            if iso:
+                candidates.append((_date_score(confidence, is_date_line, due_only), iso, stripped, note))
+
+    return candidates
+
+
+def _date_score(confidence: float, is_date_line: bool, due_only: bool) -> float:
+    score = confidence
+    if is_date_line:
+        score = min(0.97, score + 0.05)
+    if due_only:
+        score -= 0.15
+    return score
+
+
+def _document_date(lines: Sequence[str]) -> InvoiceField:
+    candidates = _date_candidates(lines)
+    if not candidates:
+        return _missing("date", "no recognisable date found")
+    best = max(candidates, key=lambda item: item[0])
+    score, iso, evidence, note = best
+    if note:
+        note += "; verify against the source"
+    confidence = min(0.95, score)
+    return InvoiceField(
+        name="date",
+        value=iso,
+        confidence=confidence,
+        evidence=evidence,
+        note=note,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Currency
+# --------------------------------------------------------------------------- #
+
+_CURRENCY_CODES = (
+    "USDC",
+    "USDT",
+    "USD",
+    "EUR",
+    "GBP",
+    "INR",
+    "JPY",
+    "CAD",
+    "AUD",
+    "CNY",
+    "RMB",
+    "SGD",
+    "CHF",
+    "HKD",
+    "NZD",
+    "ZAR",
+    "BRL",
+    "MXN",
+    "AED",
+)
+_CURRENCY_CODE_RE = re.compile(r"\b(" + "|".join(_CURRENCY_CODES) + r")\b")
+_SYMBOL_CURRENCY = {
+    "$": ("USD", 0.55, "the $ symbol is used by USD, CAD and AUD"),
+    "€": ("EUR", 0.85, ""),
+    "£": ("GBP", 0.85, ""),
+    "₹": ("INR", 0.85, ""),
+    "¥": ("JPY", 0.5, "the ¥ symbol is used by JPY and CNY"),
+}
+
+
+def _currency(lines: Sequence[str], warnings: List[str]) -> InvoiceField:
+    counts: Dict[str, int] = {}
+    symbol_counts: Dict[str, int] = {}
+    currency_lines: List[str] = []
+    for line in lines:
+        for match in _CURRENCY_CODE_RE.finditer(line.upper()):
+            code = match.group(1)
+            if code == "RMB":
+                code = "CNY"
+            counts[code] = counts.get(code, 0) + 1
+            if line.strip() not in currency_lines:
+                currency_lines.append(line.strip())
+        for symbol in _SYMBOL_CURRENCY:
+            if symbol in line:
+                symbol_counts[symbol] = symbol_counts.get(symbol, 0) + 1
+
+    if counts:
+        code = max(counts, key=lambda key: counts[key])
+        conflict = None
+        for symbol in symbol_counts:
+            symbol_code = _SYMBOL_CURRENCY[symbol][0]
+            if symbol_code != code:
+                conflict = symbol
+        if conflict:
+            warnings.append(
+                f"Currency conflict: the code {code} appears, but so does the symbol "
+                f"{conflict}; the explicit code was used."
+            )
+        return InvoiceField(
+            name="currency",
+            value=code,
+            confidence=0.95,
+            evidence=f"explicit code {code}",
+            note="",
+        )
+
+    if symbol_counts:
+        symbol = max(symbol_counts, key=lambda key: symbol_counts[key])
+        code, confidence, note = _SYMBOL_CURRENCY[symbol]
+        evidence = f"symbol {symbol} appears {symbol_counts[symbol]} time(s)"
+        if confidence < REVIEW_THRESHOLD:
+            note = f"{note}; verify the currency before charging anything"
+        return InvoiceField(
+            name="currency",
+            value=code,
+            confidence=confidence,
+            evidence=evidence,
+            note=note,
+        )
+
+    return _missing("currency", "no currency code or symbol found")
+
+
+# --------------------------------------------------------------------------- #
+# Total and tax
+# --------------------------------------------------------------------------- #
+
+_TOTAL_LABELS: Sequence[Tuple[str, float]] = (
+    ("amount due", 0.95),
+    ("total due", 0.95),
+    ("balance due", 0.9),
+    ("grand total", 0.92),
+    ("invoice total", 0.92),
+    ("total amount", 0.9),
+    ("total", 0.75),
+)
+
+
+def _total_label_hits(line: str) -> List[Tuple[int, float, str, int]]:
+    """``(priority, confidence, label, position)`` for total-like labels."""
+    low = line.lower()
+    hits: List[Tuple[int, float, str, int]] = []
+    for priority, (label, confidence) in enumerate(_TOTAL_LABELS):
+        start = 0
+        while True:
+            position = low.find(label, start)
+            if position == -1:
+                break
+            start = position + 1
+            if not _is_word(low, position, len(label)):
+                continue
+            if label == "total":
+                before = low[:position].rstrip()
+                after = low[position + len(label):].lstrip()
+                if before.endswith("sub") or before.endswith("sub-"):
+                    continue
+                if after.startswith(("tax", "vat", "gst", "discount")):
+                    continue
+            hits.append((priority, confidence, label, position))
+    return hits
+
+
+def _is_word(text: str, position: int, length: int) -> bool:
+    before_ok = position == 0 or not text[position - 1].isalnum()
+    after_ok = position + length >= len(text) or not text[position + length].isalnum()
+    return before_ok and after_ok
+
+
+def _total(lines: Sequence[str], warnings: List[str]) -> InvoiceField:
+    candidates: List[Tuple[int, float, float, str, str]] = []
+    for line in lines:
+        hits = _total_label_hits(line)
+        if not hits:
+            continue
+        hits.sort(key=lambda item: item[0])
+        priority, confidence, label, position = hits[0]
+        value = _first_number_after(line, position)
+        note = ""
+        if value is None:
+            amounts = _amount_matches(line)
+            if not amounts:
+                continue
+            value = amounts[-1][0]
+            confidence -= 0.2
+            note = "the amount appears before the label; verify the row layout"
+        candidates.append((priority, confidence, value, line.strip(), note))
+
+    if not candidates:
+        return _missing("total", "no total-like label with an amount was found")
+
+    best_priority = min(candidate[0] for candidate in candidates)
+    best = [candidate for candidate in candidates if candidate[0] == best_priority]
+    chosen = best[0]
+    priority, confidence, value, evidence, note = chosen
+
+    distinct = {round(candidate[2], 2) for candidate in best}
+    if len(best) > 1 and len(distinct) > 1:
+        alternatives = ", ".join(
+            f"{candidate[2]:,.2f} ({candidate[3]})" for candidate in best
+        )
+        note = (
+            f"conflicting {_TOTAL_LABELS[priority][0]!r} lines: {alternatives}; "
+            "used the first one"
+        )
+        confidence = 0.45
+        warnings.append(
+            "Multiple conflicting totals were found; the total is not safe to auto-post."
+        )
+
+    return InvoiceField(
+        name="total",
+        value=round(value, 2),
+        confidence=confidence,
+        evidence=evidence,
+        note=note,
+    )
+
+
+_TAX_LABELS: Sequence[Tuple[str, float]] = (
+    ("sales tax", 0.9),
+    ("tax amount", 0.9),
+    ("vat", 0.85),
+    ("gst", 0.85),
+    ("tax", 0.7),
+)
+
+
+def _tax(lines: Sequence[str]) -> Tuple[InvoiceField, InvoiceField]:
+    amount_field: Optional[InvoiceField] = None
+    rate_field: Optional[InvoiceField] = None
+    for line in lines:
+        low = line.lower()
+        position = -1
+        label_confidence = 0.0
+        for label, confidence in _TAX_LABELS:
+            found = low.find(label)
+            if found != -1 and _is_word(low, found, len(label)):
+                position = found
+                label_confidence = confidence
+                break
+        if position == -1:
+            continue
+        amount = _first_number_after(line, position)
+        if amount is not None and amount_field is None:
+            amount_field = InvoiceField(
+                name="tax",
+                value=round(amount, 2),
+                confidence=min(0.9, label_confidence + 0.05),
+                evidence=line.strip(),
+                note="",
+            )
+        rate_match = _RATE.search(line, position)
+        if rate_match is not None and rate_field is None:
+            rate = parse_number(rate_match.group(1))
+            if rate is not None:
+                rate_field = InvoiceField(
+                    name="tax_rate",
+                    value=rate,
+                    confidence=0.85,
+                    evidence=line.strip(),
+                    note="percentage shown on the document",
+                )
+        if amount_field is not None and rate_field is not None:
+            break
+
+    if amount_field is None:
+        amount_field = _missing(
+            "tax",
+            "no tax amount found; it was not derived from the total or a rate",
+        )
+    if rate_field is None:
+        rate_field = _missing("tax_rate", "no percentage rate found")
+    return amount_field, rate_field
+
+
+# --------------------------------------------------------------------------- #
+# Line items
+# --------------------------------------------------------------------------- #
+
+_ITEM_HEADER_HINTS = (
+    "description",
+    "item",
+    "product",
+    "service",
+    "qty",
+    "quantity",
+    "unit price",
+    "unit cost",
+    "price",
+    "amount",
+    "hours",
+)
+_STOP_HINTS = (
+    "subtotal",
+    "sub-total",
+    "sub total",
+    "total",
+    "tax",
+    "vat",
+    "gst",
+    "amount due",
+    "balance due",
+    "discount",
+)
+_SKIP_ROW_HINTS = _STOP_HINTS + ("invoice", "date", "ref", "number")
+
+
+def _line_items(lines: Sequence[str]) -> InvoiceField:
+    for index, line in enumerate(lines):
+        low = line.lower()
+        header_hits = sum(1 for hint in _ITEM_HEADER_HINTS if hint in low)
+        if header_hits < 2:
+            continue
+        count = 0
+        for following in lines[index + 1:]:
+            following_low = following.lower()
+            if not following.strip():
+                continue
+            if any(stop in following_low for stop in _STOP_HINTS):
+                break
+            if not re.search(r"[A-Za-z]", following):
+                continue
+            if len(_amount_matches(following)) >= 1:
+                count += 1
+        return InvoiceField(
+            name="line_items",
+            value=count,
+            confidence=0.8,
+            evidence=line.strip(),
+            note=f"counted non-empty rows after the item header at line {index + 1}",
+        )
+
+    fallback = 0
+    for line in lines:
+        low = line.lower()
+        if any(stop in low for stop in _SKIP_ROW_HINTS):
+            continue
+        if not re.search(r"[A-Za-z]", line):
+            continue
+        if len(_amount_matches(line)) >= 2:
+            fallback += 1
+    if fallback:
+        return InvoiceField(
+            name="line_items",
+            value=fallback,
+            confidence=0.35,
+            evidence="counted lines with a label and at least two amounts",
+            note="no item table header was found; this count is a rough estimate",
+        )
+    return _missing("line_items", "no item rows could be counted")
