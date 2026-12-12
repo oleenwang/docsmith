@@ -1,0 +1,5 @@
+NORTHWIND TRADING
+receipt for services
+date 03/04/2026
+amount paid 1,200.00
+thanks!
