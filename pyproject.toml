@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docsmith"
+version = "0.1.0"
+description = "Dependency-free text, table and invoice extraction. No OCR, no network calls."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "docsmith contributors" }]
+keywords = ["pdf", "docx", "csv", "tsv", "invoice", "text-extraction", "no-dependencies", "stdlib"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Financial :: Accounting",
+    "Topic :: Text Processing",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# Not required for the standard library reader. Install this only if you want
+# to opt in to pypdf with `docsmith extract file.pdf --pdf-engine pypdf`.
+pdf = ["pypdf>=4.0"]
+
+[project.scripts]
+docsmith = "docsmith.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/oleenwang/docsmith"
+Changelog = "https://github.com/oleenwang/docsmith/blob/main/CHANGELOG.md"
+Issues = "https://github.com/oleenwang/docsmith/issues"
+
+[tool.setuptools]
+packages = ["docsmith"]
