@@ -1,0 +1,14 @@
+From: Acme Robotics Ltd
+42 Example Street, Berlin, Germany
+
+Invoice No: INV-2026-001
+Invoice Date: 2026-12-05
+Currency: EUR
+
+Description              Qty   Unit Price   Amount
+Widget A                   2        49.99    99.98
+Widget B                   1       250.00   250.00
+
+Subtotal   349.98
+Tax 19%    66.50
+Total Due: EUR 416.48
