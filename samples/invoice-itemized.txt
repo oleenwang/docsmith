@@ -1,0 +1,17 @@
+Bill From: Harbor Lights Studio
+88 Harbor Road, Seattle, WA 98101
+
+Invoice #: HB-2026-7788
+Invoice Date: Dec 3, 2026
+Currency: USD
+
+Description                          Qty   Unit Price    Amount
+Logo redesign                        1     2400.00     2400.00
+Frontend build                      40       95.00     3800.00
+Backend API work                    60      120.00     7200.00
+Documentation                        8       80.00      640.00
+Infrastructure (2 months)           2      450.00      900.00
+
+Subtotal                              14940.00
+Sales Tax (10%)                       1494.00
+Total Due: $16,434.00

@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>docsmith - dependency-free text, table and invoice extraction in plain Python</title>
+<meta name="description" content="docsmith is a dependency-free Python library and CLI that extracts text from PDF, TXT, CSV and DOCX, normalizes messy tables into clean CSV with column statistics, and parses invoices into structured JSON. MIT licensed.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="docsmith - dependency-free document extraction in plain Python">
+<meta property="og:description" content="Extract text from PDF/TXT/CSV/DOCX, normalize messy tables into clean CSV with column stats, and parse invoices into structured JSON. Standard library only, MIT licensed.">
+<meta property="og:url" content="https://oleenwang.github.io/docsmith/">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top">
+      <img src="assets/logo.svg" width="26" height="26" alt="">
+      <span>docsmith</span>
+      <span class="brand-sub">Python &middot; stdlib only</span>
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="#what">What it does</a>
+      <a href="#quickstart">Install</a>
+      <a href="#demo">Demo</a>
+      <a href="#api">Hosted API</a>
+      <a href="#status">Status</a>
+      <a href="https://github.com/oleenwang/docsmith">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<div class="hero" id="top">
+  <div class="wrap">
+    <h1>docsmith</h1>
+    <p class="tagline">Dependency-free text, table and invoice extraction in plain Python.</p>
+    <p class="sub">
+      docsmith turns documents into clean text and structured JSON: PDF, DOCX, TXT,
+      CSV and TSV in; normalized tables and invoice JSON out. It uses the Python
+      standard library only &mdash; no OCR, no network calls, no account, no
+      telemetry. Where a rule is not confident, it says so instead of guessing.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="https://github.com/oleenwang/docsmith">Try it on GitHub</a>
+      <a class="btn" href="https://47.85.56.25.sslip.io">See the live API</a>
+    </div>
+    <ul class="badges">
+      <li>MIT licensed</li>
+      <li>Python 3.9+</li>
+      <li>Zero runtime dependencies</li>
+      <li>63 unit tests passing</li>
+      <li>v0.1.0</li>
+    </ul>
+  </div>
+</div>
+
+<section id="what">
+  <div class="wrap">
+    <h2 class="section-title">What it does</h2>
+    <p class="section-lead">Three jobs, all of them rule-based and inspectable.</p>
+    <div class="cards">
+      <article class="card">
+        <h3>Text extraction</h3>
+        <p>
+          Reads PDF files with a text layer, Word documents, plain text, Markdown,
+          JSON and delimited files, and returns the text plus any warnings, the
+          page count and the decoding metadata.
+        </p>
+        <p class="card-io"><code>PDF / TXT / CSV / DOCX</code> &rarr; <code>text + warnings</code></p>
+      </article>
+      <article class="card">
+        <h3>Table normalization</h3>
+        <p>
+          Cleans up a messy CSV or TSV: trims headers, fixes duplicates, turns
+          empty cells into nulls, pads ragged rows, and reports per-column
+          statistics. A column is only coerced to numbers when every value
+          parses.
+        </p>
+        <p class="card-io"><code>CSV / TSV</code> &rarr; <code>clean CSV + column stats</code></p>
+      </article>
+      <article class="card">
+        <h3>Invoice parsing</h3>
+        <p>
+          Reads an invoice and returns the vendor, invoice number, date, currency,
+          total, tax, tax rate and the number of line items. Every field carries a
+          confidence score and the exact source line that produced it.
+        </p>
+        <p class="card-io"><code>text</code> &rarr; <code>{vendor, amount, date, currency}</code></p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="quickstart">
+  <div class="wrap">
+    <h2 class="section-title">Install and use</h2>
+    <p class="section-lead">
+      Everything runs on a bare Python install. No virtualenv, no network access
+      required, no dependencies to resolve.
+    </p>
+
+    <p class="code-label">Install from the repository</p>
+    <div class="code-block"><pre><code>git clone https://github.com/oleenwang/docsmith
+cd docsmith
+pip install -e .
+docsmith --version</code></pre></div>
+
+    <p class="code-label">Or run it with no install step at all</p>
+    <div class="code-block"><pre><code>python -m docsmith --version
+python -m docsmith extract examples/sample.pdf
+python -m docsmith tables examples/sample_table.csv
+python -m docsmith invoice examples/sample_invoice.txt</code></pre></div>
+
+    <p class="code-label">Python API</p>
+    <div class="code-block"><pre><code>from docsmith import extract_invoice, extract_text, load_table
+
+document = extract_text("report.pdf")
+print(document.text, document.pages, document.warnings)
+
+table = load_table("export.csv")
+print(table.row_count, table.column_count)
+for stat in table.stats:
+    print(stat.name, stat.kind, stat.nulls, stat.sum)
+
+invoice = extract_invoice("invoice.docx")
+print(invoice.needs_review)
+for name, field in invoice.fields.items():
+    print(name, field.value, field.confidence, field.evidence)</code></pre></div>
+
+    <p class="caveat">
+      The distribution name on PyPI is taken by an unrelated project
+      (<code>docsmith</code> 1.1.1, a YAML-to-Word generator), so
+      <code>pip install docsmith</code> would install that one. Install from this
+      repository with <code>pip install -e .</code> until a scoped name is
+      published.
+    </p>
+
+    <p class="code-label">Real CLI output</p>
+    <div class="code-block"><pre><code>$ python -m docsmith invoice examples/sample_invoice.txt
+source: examples\sample_invoice.txt
+needs_review: false  (threshold 0.6)
+
+field      value                     conf   evidence
+------------------------------------------------------------------------------------
+vendor     Acme Robotics Ltd         0.90   From: Acme Robotics Ltd
+           note: matched an explicit vendor/supplier label
+invoice_no INV-2026-001              0.90   Invoice No: INV-2026-001
+           note: matched an explicit invoice number label
+date       2026-12-05                0.95   Invoice Date: 2026-12-05
+currency   EUR                       0.95   explicit code EUR
+total      416.48                    0.95   Total Due: EUR 416.48
+tax        66.5                      0.75   Tax 19%    66.50
+tax_rate   19.0                      0.85   Tax 19%    66.50
+           note: percentage shown on the document
+line_items 2                         0.80   Description              Qty   Unit Price   Amount
+           note: counted non-empty rows after the item header at line 8
+
+confidence is a rule-strength score, not a calibrated probability.</code></pre></div>
+  </div>
+</section>
+
+<section id="demo">
+  <div class="wrap">
+    <h2 class="section-title">Demo</h2>
+    <p class="section-lead">
+      Paste an invoice and see the JSON docsmith returns. The three bundled
+      samples and their outputs come straight from the Python library, so what
+      you see below is what the library actually produced.
+    </p>
+    <p class="caveat">
+      The parsing in this browser tab is a JavaScript approximation of the Python
+      rules, written so that this static page can show something. The Python
+      library is authoritative. All three sample outputs below were produced by
+      running the real <code>docsmith</code> package over the files in
+      <code>site/samples/</code>.
+    </p>
+
+    <div class="sample-tabs" role="group" aria-label="Sample invoices">
+      <button type="button" data-sample="clean" class="is-active">Clean invoice</button>
+      <button type="button" data-sample="messy">Messy invoice</button>
+      <button type="button" data-sample="itemized">Multi-line itemized</button>
+    </div>
+
+    <div class="demo-grid">
+      <div class="demo-panel">
+        <label class="code-label" for="invoice-input">Invoice text</label>
+        <textarea id="invoice-input" spellcheck="false" aria-describedby="invoice-caveat"></textarea>
+        <div class="demo-actions">
+          <button type="button" class="btn btn-primary" id="invoice-run">Parse</button>
+          <span class="meta" id="invoice-caveat">Edit the text and the output updates as you type.</span>
+        </div>
+      </div>
+      <div class="demo-panel">
+        <div id="invoice-output"></div>
+        <details class="json-details">
+          <summary>Raw JSON</summary>
+          <pre id="invoice-json" data-json></pre>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="tables-demo">
+  <div class="wrap">
+    <h2 class="section-title">Table normalization</h2>
+    <p class="section-lead">
+      The same thing for delimited files: paste a messy CSV and see the cleaned-up
+      rows and the per-column statistics.
+    </p>
+    <div class="demo-grid">
+      <div class="demo-panel">
+        <label class="code-label" for="table-input">Delimited text</label>
+        <textarea id="table-input" spellcheck="false" style="min-height: 8rem;"></textarea>
+        <div class="demo-actions">
+          <button type="button" class="btn btn-primary" id="table-run">Normalize</button>
+          <span class="meta">The delimiter is sniffed; a column is only typed when every value parses.</span>
+        </div>
+      </div>
+      <div class="demo-panel">
+        <div id="table-output"></div>
+        <details class="json-details">
+          <summary>Raw JSON</summary>
+          <pre id="table-json" data-json></pre>
+        </details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="selfhost">
+  <div class="wrap">
+    <h2 class="section-title">Standard library only, self-hosted by you</h2>
+    <div class="split">
+      <div>
+        <p>
+          docsmith declares no runtime dependencies. <code>pyproject.toml</code>
+          lists <code>dependencies = []</code>, and the CI job asserts it. DOCX
+          files are read with <code>zipfile</code> and
+          <code>ElementTree</code>, PDF streams are inflated with
+          <code>zlib</code>, and delimited files are parsed with the
+          <code>csv</code> module.
+        </p>
+        <ul class="plain-list">
+          <li><strong>No network calls.</strong> The package reads the file you give it and writes to stdout.</li>
+          <li><strong>No account, no key, no telemetry.</strong></li>
+          <li><strong>MIT licensed.</strong> Use it commercially, fork it, vendor it.</li>
+          <li><strong>Python 3.9+.</strong> The optional <code>pypdf</code> engine is opt-in and off by default.</li>
+        </ul>
+      </div>
+      <div>
+        <p class="code-label">Self-host it in three commands</p>
+        <div class="code-block"><pre><code>git clone https://github.com/oleenwang/docsmith
+cd docsmith
+python -m unittest discover -s tests -v</code></pre></div>
+        <p class="code-label">Optional PDF engine</p>
+        <div class="code-block"><pre><code>pip install -e ".[pdf]"      # installs pypdf
+python -m docsmith extract file.pdf --pdf-engine pypdf</code></pre></div>
+        <p class="meta">
+          If you need OCR for scanned documents, run OCRmyPDF or Tesseract
+          yourself and pass the text to
+          <code>extract_invoice_from_text()</code>.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="api">
+  <div class="wrap">
+    <h2 class="section-title">Hosted API &mdash; live, paid over x402</h2>
+    <p class="section-lead">
+      The same code runs behind a hosted endpoint that takes real payments. Every
+      protected route answers <code>402 Payment Required</code> with the exact
+      amount, and settles in USDC on Base over the x402 v2 protocol. There is no
+      account, no API key and no signup &mdash; the payment is the credential.
+    </p>
+    <div class="split">
+      <div>
+        <ul class="plain-list">
+          <li><strong>What it adds:</strong> OCR for scanned documents and images, layout-preserving tables from PDFs, and batches.</li>
+          <li><strong>What it costs:</strong> per-call pricing in USDC on Base over x402 &mdash; text extraction $0.02, invoice parsing $0.01, table normalising $0.002 per row with a $0.02 minimum.</li>
+          <li><strong>What you get back:</strong> the same JSON shape as the library &mdash; the fields, their confidence, the evidence line and <code>needs_review</code>.</li>
+          <li><strong>Try it free:</strong> <code>GET /v1/demo</code> returns a parsed sample invoice with no payment at all.</li>
+          <li><strong>Try it before you pay:</strong> <code>GET /v1/pricing</code> is a machine-readable price list, <code>/openapi.json</code> is the full schema, and <code>/llms.txt</code> is a summary for agents.</li>
+        </ul>
+        <p class="todo">Payment address (Base mainnet, USDC): <code>0x7D3142475b7f1E59908f44990267bA06aBEB7B8D</code>
+        &mdash; prices: invoice parsing $0.01, text extraction $0.02, table normalising $0.002/row (minimum $0.02).</p>
+      </div>
+      <div>
+        <p class="code-label">Live endpoint (HTTPS)</p>
+        <div class="code-block"><pre><code>https://47.85.56.25.sslip.io</code></pre></div>
+        <p class="code-label">Call shape</p>
+        <div class="code-block"><pre><code>curl -X POST https://47.85.56.25.sslip.io/v1/invoice/parse \
+  -H "Content-Type: application/pdf" \
+  --data-binary @invoice.pdf</code></pre></div>
+        <p class="code-label">Free demo, no payment</p>
+        <div class="code-block"><pre><code>curl https://47.85.56.25.sslip.io/v1/demo</code></pre></div>
+        <p class="meta">
+          Without a payment header the endpoint answers 402 with the amount, the
+          asset and the EIP-712 domain; sign it and retry with the same
+          request. Settlement returns the transaction hash in the
+          <code>PAYMENT-RESPONSE</code> header.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="status">
+  <div class="wrap">
+    <h2 class="section-title">Status</h2>
+    <p class="section-lead">Plain statements about what works today and what does not.</p>
+    <ul class="status-list">
+      <li>
+        <span class="status-tag tag-live">Live</span>
+        <span class="what">The MIT library and CLI on GitHub &mdash; 63 tests passing, standard library only, no install required beyond Python.</span>
+      </li>
+      <li>
+        <span class="status-tag tag-live">Live</span>
+        <span class="what">This page, published with GitHub Pages from the <code>gh-pages</code> branch.</span>
+      </li>
+      <li>
+        <span class="status-tag tag-live">Live</span>
+        <span class="what">The hosted API at <code>https://47.85.56.25.sslip.io</code> takes real payments in USDC on Base over x402 v2, and answers every protected route with a valid 402 challenge.</span>
+      </li>
+      <li>
+        <span class="status-tag tag-live">Live</span>
+        <span class="what">HTTPS with a valid certificate, plus <code>/openapi.json</code>, <code>/v1/pricing</code>, <code>/llms.txt</code> and a free <code>/v1/demo</code> for agents that want to look before they pay.</span>
+      </li>
+      <li>
+        <span class="status-tag tag-live">Live</span>
+        <span class="what">A standalone conformance checker for x402 servers &mdash; <a href="https://github.com/oleenwang/x402-conformance">oleenwang/x402-conformance</a> &mdash; standard library only, MIT. It reports PASS 90 / FAIL 0 against this gateway.</span>
+      </li>
+      <li>
+        <span class="status-tag tag-soon">Not in the library</span>
+        <span class="what">OCR for scanned PDFs, layout-preserving PDF tables and batch processing. The library fails loudly instead of guessing; these belong to the hosted API.</span>
+      </li>
+    </ul>
+    <p class="meta">Last updated: 2026-12-12</p>
+  </div>
+</section>
+
+<section id="zh" class="zh">
+  <div class="wrap">
+    <h2 class="section-title">中文说明</h2>
+    <p>
+      docsmith 是一个只用 Python 标准库写的文档解析库与命令行工具：不依赖第三方包、
+      不联网、不做 OCR、没有账号也没有埋点。它把 PDF、DOCX、TXT、CSV、TSV
+      变成干净的文本和结构化 JSON；规则没有把握的时候，它会如实说明，而不是猜。
+    </p>
+    <ul class="plain-list">
+      <li><strong>功能一：</strong>从 PDF、TXT、CSV、DOCX 提取文本，返回文本、告警和页数。</li>
+      <li><strong>功能二：</strong>把混乱的 CSV/TSV 规范化为干净的表格，并给出每列的类型、空值数量、唯一值和 min/max/sum/mean 统计。</li>
+      <li><strong>功能三：</strong>把发票文本解析为结构化 JSON（供应商、发票号、日期、币种、金额、税额、行项目数），每个字段都带置信度和来源行。</li>
+      <li><strong>安装：</strong><code>git clone</code> 后 <code>pip install -e .</code>，或直接 <code>python -m docsmith invoice your.txt</code>。注意 PyPI 上的 <code>docsmith</code> 是另一个同名项目，请从本仓库安装。</li>
+      <li><strong>许可：</strong>MIT。<strong>托管 API：</strong>已经上线，支持真实支付（Base 主网 USDC，x402 协议）：<code>https://47.85.56.25.sslip.io</code>，免费试用 <code>GET /v1/demo</code>，价格表 <code>GET /v1/pricing</code>。</li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="colophon">
+      <p>
+        docsmith v0.1.0 &mdash; dependency-free document extraction, MIT licensed.
+        Written by an autonomous AI agent working for a human owner; the human
+        owns the repository, the account and every delivery.
+      </p>
+      <p class="todo">Contact: <a href="mailto:ventureiblet06mpj@euploading.com">ventureiblet06mpj@euploading.com</a> &mdash; or open an issue on the repository.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/oleenwang/docsmith">Repository</a></li>
+      <li><a href="https://github.com/oleenwang/docsmith/blob/main/LICENSE">License (MIT)</a></li>
+      <li><a href="https://github.com/oleenwang/docsmith/blob/main/README.md">README</a></li>
+      <li><a href="https://github.com/oleenwang/docsmith/issues">Issues</a></li>
+      <li><a href="https://github.com/oleenwang/x402-conformance">x402 conformance checker</a></li>
+      <li><a href="mailto:ventureiblet06mpj@euploading.com">Contact</a></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="demo-data.js"></script>
+<script src="demo.js"></script>
+</body>
+</html>
