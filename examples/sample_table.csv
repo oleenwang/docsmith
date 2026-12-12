@@ -1,0 +1,5 @@
+ sku , description ,qty,unit_price
+A-100, Widget   A ,2,9.99
+A-101,Widget B,3,9.99
+A-102, Gadget C ,5,19.5
+,Bundle D,1,99
