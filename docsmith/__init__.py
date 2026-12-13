@@ -34,7 +34,7 @@ from .invoice import (
 )
 from .tables import ColumnStats, Table, load_table, normalize, parse_table, sniff_delimiter
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "CONFIDENCE_NOTE",
