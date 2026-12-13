@@ -8,9 +8,12 @@
 - **License:** MIT
 - **Default branch:** `main`
 - **Published:** 2026-12-12 12:43 +08:00 (Asia/Shanghai)
-- **Topics:** python, document-parsing, pdf, csv, invoice, text-extraction, stdlib-only, cli, ocr-free
+- **v0.2.0 published:** 2026-12-13 (paid API, x402 client, MCP server)
+- **Topics:** python, document-parsing, pdf, csv, csv-cleanup, invoice,
+  text-extraction, stdlib-only, cli, ocr-free, x402, usdc, base, pay-per-call,
+  a2a, agent-tools, mcp-server, crypto-payment, ai-agents, http-api
 
-## Upload
+## Upload (v0.1.0)
 
 - **Files uploaded:** 19 (all byte-identical to the local sources; verified by comparing
   each local file's git blob SHA against the uploaded tree)
@@ -51,6 +54,47 @@ not parsed as numbers. It now holds the intended `$`, `€`, `£`, `₩`, `¥` s
 2. **Sample invoice set for the invoice parser (contributions welcome)**
    https://github.com/oleenwang/docsmith/issues/2
 
+## v0.2.0 -- the paid API is live
+
+The hosted API is no longer a placeholder. It is running at
+`https://47.85.56.25.sslip.io` and takes payment in USDC on Base over x402 v2.
+
+### Live price list (from `GET /v1/pricing`)
+
+| Endpoint | Price (USD) | Atomic USDC |
+| --- | --- | --- |
+| `POST /v1/text/extract` | $0.02 | 20000 |
+| `POST /v1/table/normalize` (<= 1,000 rows) | $0.02 | 20000 |
+| `POST /v1/table/normalize` (<= 5,000 rows) | $0.05 | 50000 |
+| `POST /v1/invoice/parse` | $0.01 | 10000 |
+| `POST /v1/audit/endpoint` | $49.00 | 49000000 |
+| `POST /v1/audit/batch` | $149.00 | 149000000 |
+
+- Network: Base mainnet, CAIP-2 `eip155:8453`
+- Asset: USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bda02913` (6 decimals)
+- payTo: `0x7D3142475b7f1E59908f44990267bA06aBEB7B8D`
+- Scheme: `exact` (EIP-3009 `TransferWithAuthorization`, EIP-712 domain
+  `USD Coin` / `2`)
+- Payment header: `PAYMENT-SIGNATURE: <base64 JSON PaymentPayload>`
+- Settlement header: `PAYMENT-RESPONSE`
+
+### What v0.2.0 added to the repository
+
+- `x402_client.py` -- stdlib-only x402 client (keccak-256, secp256k1 ECDSA with
+  RFC 6979, EIP-712 hashing, EIP-3009 signing) plus a `--dry-run` mode that
+  prints the 402 challenge without paying.
+- `mcp_server.py` -- stdlib-only MCP server (stdio, JSON-RPC 2.0) exposing the
+  three paid endpoints plus a free `demo_invoice_parse`.
+- `examples/x402_extract_text.py`, `examples/x402_normalize_csv.py`,
+  `examples/x402_parse_invoice.py` -- runnable examples, `--dry-run` by default.
+- `tests/test_x402_client.py` -- 14 tests: keccak vectors, secp256k1
+  round-trip, EIP-712 digest and signature cross-checked against
+  `eth_account`/`eth_utils`, an offline fake-gateway flow test, and a live
+  dry-run check that skips itself when the host is unreachable.
+- `SECURITY.md` -- reporting process, key-handling rules.
+
+Full suite at v0.2.0: `Ran 77 tests ... OK (skipped=1)`.
+
 ## Three-line pitch
 
 1. `docsmith` turns PDF, DOCX, TXT, CSV/TSV and JSON into clean text and
@@ -60,8 +104,8 @@ not parsed as numbers. It now holds the intended `$`, `€`, `£`, `₩`, `¥` s
    evidence, and a `needs_review` flag, so an automated pipeline knows when to
    escalate instead of guessing.
 3. It is MIT-licensed and vendored freely: use it in your own product, or call
-   the planned hosted API (OCR, layout-preserving tables, batches) when you do
-   not want to run it yourself.
+   the live hosted API (OCR, layout-preserving tables, batches) when you do not
+   want to run it yourself - $0.01 to $0.02 a call in USDC on Base, no signup.
 
 ## What a buyer can actually do with it
 
