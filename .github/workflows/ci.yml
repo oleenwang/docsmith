@@ -34,4 +34,4 @@ jobs:
       - name: Smoke-test the installed console script
         run: |
           docsmith --version
-          docsmith extract LICENSE --max-chars 40
+          docsmith extract README.md --max-chars 40
