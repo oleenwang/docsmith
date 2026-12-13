@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "docsmith"
-version = "0.1.0"
-description = "Dependency-free text, table and invoice extraction. No OCR, no network calls."
+version = "0.2.0"
+description = "Dependency-free text, table and invoice extraction, with a stdlib x402 client and MCP server for the paid docsmith API (USDC on Base)."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "docsmith contributors" }]
-keywords = ["pdf", "docx", "csv", "tsv", "invoice", "text-extraction", "no-dependencies", "stdlib"]
+keywords = ["pdf", "docx", "csv", "tsv", "invoice", "text-extraction", "no-dependencies", "stdlib", "x402", "usdc", "base", "pay-per-call", "mcp-server"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
@@ -38,6 +38,8 @@ docsmith = "docsmith.cli:main"
 Homepage = "https://github.com/oleenwang/docsmith"
 Changelog = "https://github.com/oleenwang/docsmith/blob/main/CHANGELOG.md"
 Issues = "https://github.com/oleenwang/docsmith/issues"
+PaidAPI = "https://47.85.56.25.sslip.io"
+Demo = "https://oleenwang.github.io/docsmith/"
 
 [tool.setuptools]
 packages = ["docsmith"]

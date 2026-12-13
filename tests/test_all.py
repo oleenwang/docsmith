@@ -747,7 +747,14 @@ class PackagingTests(unittest.TestCase):
         lowered = readme.lower()
         self.assertIn("no ocr", lowered)
         self.assertIn("hosted api", lowered)
-        self.assertIn("not live", lowered)
+        # The hosted API is live since 0.2.0: the README must state the real
+        # price list, the network, the asset and the payTo address, and must
+        # not still point at the reserved placeholder hostname.
+        self.assertIn("hosted api (paid) - **live**", lowered)
+        self.assertIn("payto", lowered)
+        self.assertIn("eip155:8453", lowered)
+        self.assertIn("0x7d3142475b7f1e59908f44990267ba06abeb7b8d", lowered)
+        self.assertNotIn("api.docsmith.example", lowered)
 
 
 if __name__ == "__main__":

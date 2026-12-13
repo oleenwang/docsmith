@@ -15,6 +15,17 @@ tests/_scratch/
 examples/sample.docx
 examples/sample.pdf
 
+# Secrets -- never commit these
+.env
+.env.*
+*.env
+*.wallet.json
+*wallet*.json
+keystore*
+*.key
+*.pem
+secrets/
+
 # Editors / OS
 .DS_Store
 .vscode/

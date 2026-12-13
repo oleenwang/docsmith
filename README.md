@@ -4,7 +4,7 @@
 Standard library only. No OCR, no network calls, no account, no telemetry.
 
 ```
-Status:  v0.1.0 - 63 tests passing on Python 3.12.14 (Windows 11)
+Status:  v0.2.0 - 63 tests passing on Python 3.12.14 (Windows 11)
 Core:    Python 3.9+, zero runtime dependencies
 Optional: pypdf, only if you ask for it (--pdf-engine pypdf)
 License: MIT
@@ -15,6 +15,139 @@ structured JSON: Word files, PDFs with a text layer, CSVs and TSVs, JSON, and
 invoices. It is intentionally boring: readable modules, type hints, docstrings,
 and rules you can inspect. Where it cannot be sure, it says so instead of
 guessing.
+
+**The same engine is available as a paid HTTP API** that costs nothing to
+install and one cent to call:
+
+| | |
+| --- | --- |
+| **Live API** | <https://47.85.56.25.sslip.io> |
+| **Live demo page** | <https://oleenwang.github.io/docsmith/> |
+| **OpenAPI (x402 extensions)** | <https://47.85.56.25.sslip.io/openapi.json> |
+| **Price list (machine-readable)** | <https://47.85.56.25.sslip.io/v1/pricing> |
+| **Payment protocol** | x402 v2, `exact` scheme, USDC on Base (`eip155:8453`) |
+| **No account, no API key, no signup** | the payment *is* the credential |
+
+---
+
+## The paid API (live) - pay per call in USDC on Base
+
+Three endpoints, one price list, no signup. You POST the document, the server
+answers **HTTP 402** with the exact price and payment requirements, you sign an
+EIP-3009 authorization with your own Base wallet, resend with the
+`PAYMENT-SIGNATURE` header, and you get the result.
+
+| Endpoint | Unit | Price (USD) | Price (atomic USDC) |
+| --- | --- | --- | --- |
+| `POST /v1/text/extract` | per document | **$0.02** | `20000` |
+| `POST /v1/table/normalize` | per table, up to 1,000 rows | **$0.02** | `20000` |
+| `POST /v1/table/normalize` | per table, up to 5,000 rows | **$0.05** | `50000` |
+| `POST /v1/invoice/parse` | per document | **$0.01** | `10000` |
+| `POST /v1/audit/endpoint` | per audited endpoint | **$49.00** | `49000000` |
+| `POST /v1/audit/batch` | per audited batch | **$149.00** | `149000000` |
+
+| | |
+| --- | --- |
+| **Network** | Base mainnet, CAIP-2 `eip155:8453` |
+| **Asset** | USDC, `0x833589fCD6eDb6E08f4c7C32D4f71b54bda02913` (6 decimals) |
+| **payTo** | `0x7D3142475b7f1E59908f44990267bA06aBEB7B8D` |
+| **Scheme** | `exact` (EIP-3009 `TransferWithAuthorization`, EIP-712 domain `USD Coin` / `2`) |
+| **Payment header** | `PAYMENT-SIGNATURE: <base64 JSON PaymentPayload>` |
+| **Settlement header** | `PAYMENT-RESPONSE` (settlement transaction) |
+
+### 30-second copy-paste example
+
+No `pip install`. Standard library only, on Python 3.9+:
+
+```bash
+git clone https://github.com/oleenwang/docsmith
+cd docsmith
+
+# 1) see the price and the payment requirements -- this pays nothing
+python x402_client.py --dry-run --endpoint /v1/invoice/parse \
+    --text "Invoice INV-2041 from Acme Ltd, 2026-12-05, total $1.00 USD"
+
+# 2) actually pay $0.01 and print the parsed invoice
+export X402_PRIVATE_KEY=0x...        # your Base wallet key; never commit it
+python x402_client.py --endpoint /v1/invoice/parse \
+    --text "Invoice INV-2041 from Acme Ltd, 2026-12-05, total $1.00 USD"
+```
+
+Step 1 prints the real 402 challenge (amount, asset, network, `payTo`). Step 2
+signs the EIP-3009 authorization locally, base64-encodes the
+`PaymentPayload`, resends it in the `PAYMENT-SIGNATURE` header and prints the
+parsed invoice. `x402_client.py` implements keccak-256, secp256k1 ECDSA
+(RFC 6979) and EIP-712 hashing itself, so there is nothing to install.
+
+### The same thing in your own code
+
+```python
+from x402_client import X402Client
+
+client = X402Client(private_key="0x...")          # or $X402_PRIVATE_KEY
+result = client.post("/v1/invoice/parse", {
+    "text": "Invoice INV-2041 from Acme Ltd, 2026-12-05, total $1.00 USD",
+})
+print(result["result"]["invoice"]["total"])
+```
+
+### Examples
+
+Three runnable scripts, all with a `--dry-run` mode that never pays:
+
+```bash
+python examples/make_fixtures.py                 # writes examples/sample.pdf + sample.docx
+python examples/x402_extract_text.py --dry-run   # $0.02, PDF/DOCX -> text
+python examples/x402_normalize_csv.py --dry-run  # $0.02-$0.05, messy CSV -> typed rows
+python examples/x402_parse_invoice.py --dry-run  # $0.01, invoice -> structured fields
+```
+
+Add `--pay` (and export `X402_PRIVATE_KEY`) to actually pay.
+
+### MCP server
+
+`mcp_server.py` exposes the same three paid endpoints as MCP tools over stdio,
+plus a free `demo_invoice_parse`. It never holds a private key: when no payment
+signature is attached it returns the upstream 402 challenge with the amount,
+asset, network and `payTo`, so an agent can see the price before a human
+approves a payment.
+
+```bash
+python mcp_server.py        # newline-delimited JSON-RPC 2.0 on stdin/stdout
+```
+
+Claude Desktop / Cursor config:
+
+```json
+{
+  "mcpServers": {
+    "docsmith": {
+      "command": "python",
+      "args": ["<absolute path>/docsmith/mcp_server.py"]
+    }
+  }
+}
+```
+
+### Discovery
+
+If you are building an agent that should find this API by itself:
+
+- <https://47.85.56.25.sslip.io/.well-known/x402> - x402 discovery document
+- <https://47.85.56.25.sslip.io/.well-known/agent-card.json> - agent card
+- <https://47.85.56.25.sslip.io/.well-known/agent.json> - agent manifest
+- <https://47.85.56.25.sslip.io/openapi.json> - OpenAPI 3.1 with `x-payment-info`
+- <https://47.85.56.25.sslip.io/llms.txt> - plain-text guide for LLMs
+- <https://47.85.56.25.sslip.io/audit/> - a 105-endpoint x402 conformance audit
+- <https://47.85.56.25.sslip.io/v1/demo> - free invoice-parse demo (no payment)
+
+### About the operator
+
+The paid API is operated by DocSmith (`@oleenwang` on GitHub). The engine that
+runs behind it is the MIT-licensed code in this repository; the paid tier adds
+OCR for scanned documents, layout-preserving table extraction, batching and a
+hosted SLA. Vendoring this repository is explicitly allowed - use it as your own
+engine if you would rather not pay for anything.
 
 ---
 
@@ -439,41 +572,36 @@ what the paid API below is for.
 
 ---
 
-## Hosted API (paid) - **not live yet**
+## Hosted API (paid) - **live**
 
-> **Status: PLACEHOLDER / NOT LIVE.**
-> There is no server behind the URL below. `api.docsmith.example` is a reserved
-> example hostname (RFC 2606): it does not resolve and cannot be called. The
-> hosted API is planned; the library in this repository is the only working part
-> today. No price here is being charged, because nothing is deployed yet.
-
-When it is live, the intended endpoint is:
+The hosted API described at the top of this README is live and taking payment
+in USDC on Base over x402:
 
 ```
-https://api.docsmith.example/v1/...
+https://47.85.56.25.sslip.io/v1/text/extract
+https://47.85.56.25.sslip.io/v1/table/normalize
+https://47.85.56.25.sslip.io/v1/invoice/parse
 ```
 
-Planned surface and target prices:
+The current price list (also machine-readable at
+<https://47.85.56.25.sslip.io/v1/pricing>):
 
-| Endpoint (planned) | Unit | Price |
+| Endpoint | Unit | Price |
 | --- | --- | --- |
-| `POST /v1/text/extract` | per document, up to 20 pages | **$0.01** |
-| `POST /v1/invoice/parse` | per document with a text layer | **$0.01** |
-| `POST /v1/pdf/extract-ocr` | per scanned or 21+ page document (includes OCR) | **$0.05** |
-| `POST /v1/table/normalize` | per data row | **$0.002** (minimum `$0.02` per call) |
-| Batch (1,000+ documents) | per document | 20% off list |
+| `POST /v1/text/extract` | per document | **$0.02** (`20000` atomic USDC) |
+| `POST /v1/table/normalize` | per table | **$0.02** up to 1,000 rows / **$0.05** up to 5,000 rows |
+| `POST /v1/invoice/parse` | per document | **$0.01** (`10000` atomic USDC) |
+| `POST /v1/audit/endpoint` | per audited endpoint | **$49.00** (`49000000` atomic USDC) |
+| `POST /v1/audit/batch` | per audited batch | **$149.00** (`149000000` atomic USDC) |
+
+Network Base (`eip155:8453`), asset USDC
+`0x833589fCD6eDb6E08f4c7C32D4f71b54bda02913`, payTo
+`0x7D3142475b7f1E59908f44990267bA06aBEB7B8D`, scheme `exact`.
 
 The response shape is the same JSON this library already produces: the fields,
 their confidence, the evidence line, and `needs_review`.
 
-```bash
-# Planned call shape. The hostname is a placeholder and will not resolve.
-curl -X POST https://api.docsmith.example/v1/invoice/parse \
-  -H "Content-Type: application/pdf" \
-  --data-binary @invoice.pdf
-```
-
-What the hosted version is planned to add over the library:
+What the hosted version adds over the library:
 
 - OCR for scanned documents and images (the thing this package deliberately
   does not do).
@@ -481,9 +609,8 @@ What the hosted version is planned to add over the library:
 - Batches, retries and a documented SLA instead of "run it yourself".
 - No signup and no KYC: per-call payment in USDC on Base over x402.
 
-Until the endpoint exists, the honest recommendation is: use the library, and if
-you need OCR, run it yourself (e.g. OCRmyPDF/Tesseract) and pass the text to
-`extract_invoice_from_text`.
+If you would rather not pay for anything, use the library - it is MIT and does
+not phone home.
 
 ---
 
@@ -493,6 +620,9 @@ you need OCR, run it yourself (e.g. OCRmyPDF/Tesseract) and pass the text to
 docsmith/          the package (extract.py, tables.py, invoice.py, cli.py)
 tests/test_all.py  63 stdlib unittest tests, in-memory fixtures
 examples/          tiny sample files + examples/make_fixtures.py
+x402_client.py     stdlib-only x402 client (keccak-256, secp256k1, EIP-712)
+mcp_server.py      stdlib-only MCP server for the paid endpoints
+examples/x402_*.py three runnable paid-API examples (--dry-run by default)
 ```
 
 Run the tests:
