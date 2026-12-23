@@ -315,6 +315,14 @@ _VENDOR_LABEL = re.compile(
     r"\s*[:\-]\s*(?P<rest>.*)$",
     re.IGNORECASE,
 )
+# Native-PDF text sometimes keeps a fully upper-case vendor label and its value
+# on one line with only a space: "FROM Harbour Supplies Ltd".  Restrict this
+# branch to upper-case labels (so ordinary prose "From January..." is not
+# treated as a label) and re-use the same value checks as split header labels.
+_VENDOR_LABEL_SPACE = re.compile(
+    r"^(?P<label>BILL(?:ED)?\s+FROM|INVOICED?\s+BY|ISSUED\s+BY|FROM|SUPPLIER|VENDOR|SELLER|COMPANY)"
+    r"\s+(?P<rest>\S.*)$"
+)
 _NOT_VENDOR_LINE = re.compile(
     r"invoice|inv[ -]?no|date|total|amount|tax|vat|gst|subtotal|due|bill\s*to|ship\s*to|"
     r"customer|client|phone|fax|email|www\.|https?:|@",
@@ -328,6 +336,21 @@ def _vendor(lines: Sequence[str]) -> InvoiceField:
     for position, (_, line) in enumerate(non_empty[:40]):
         match = _VENDOR_LABEL.match(line)
         if match is None:
+            spaced = _VENDOR_LABEL_SPACE.match(line)
+            if spaced is not None:
+                rest = _clean(spaced.group("rest"))
+                if (
+                    rest
+                    and _header_value_ok(spaced.group("label"), rest)
+                    and not _NOT_VENDOR_LINE.search(rest)
+                ):
+                    return InvoiceField(
+                        name="vendor",
+                        value=rest,
+                        confidence=0.9,
+                        evidence=line,
+                        note="matched an explicit vendor/supplier label (colon omitted)",
+                    )
             continue
         rest = _clean(match.group("rest"))
         if rest:

@@ -773,6 +773,50 @@ class InvoiceTests(unittest.TestCase):
         self.assertIsNone(field.value)
         self.assertEqual(field.confidence, 0.0)
 
+    def test_vendor_label_and_name_without_colon_on_one_line(self):
+        # PDFops at 97fe3a6: three split-header text variants write the
+        # supplier as "FROM Harbour Supplies Ltd" on one line, with no colon.
+        # It fell through to the 0.50 heuristic, so --strict exited 5 although
+        # the vendor name was explicitly labelled.
+        text = "\n".join(
+            [
+                "INVOICE",
+                "HS-2026-0417",
+                "Invoice Date: 2026-11-12",
+                "FROM Harbour Supplies Ltd",
+                "Subtotal",
+                "EUR\u00a0106.00",
+                "Tax (10%)",
+                "EUR\u00a010.60",
+                "TOTAL",
+                "EUR\u00a0116.60",
+            ]
+        )
+        invoice = extract_invoice_from_text(text)
+        f = invoice.fields
+        self.assertEqual(f["vendor"].value, "Harbour Supplies Ltd")
+        self.assertGreaterEqual(f["vendor"].confidence, 0.9)
+        self.assertTrue(f["vendor"].evidence.startswith("FROM Harbour Supplies Ltd"))
+        self.assertEqual(f["invoice_no"].value, "HS-2026-0417")
+        self.assertEqual(f["total"].value, 116.6)
+        self.assertFalse(invoice.needs_review)
+
+    def test_uppercase_from_without_colon_does_not_take_another_label(self):
+        # The colon-less branch must still reject a following heading or label.
+        for bad in ("FROM BILL TO", "FROM Invoice No: 9001", "FROM TOTAL EUR 116.60"):
+            with self.subTest(bad=bad):
+                text = "\n".join(
+                    [
+                        "INVOICE HS-2026-0417",
+                        "Invoice Date: 2026-11-12",
+                        bad,
+                        "TOTAL EUR 116.60",
+                    ]
+                )
+                invoice = extract_invoice_from_text(text)
+                self.assertLess(invoice.fields["vendor"].confidence, 0.6)
+                self.assertNotIn(invoice.fields["vendor"].value, ("BILL TO", "TOTAL EUR 116.60"))
+
     def test_currency_symbol_is_low_confidence(self):
         text = "\n".join(
             [
