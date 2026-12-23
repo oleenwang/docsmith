@@ -667,6 +667,37 @@ class InvoiceTests(unittest.TestCase):
         self.assertIsNone(invoice.fields["invoice_no"].value)
         self.assertNotEqual(invoice.fields["vendor"].value, "TOTAL EUR 116.60")
 
+    def test_split_header_from_does_not_take_recipient_heading(self):
+        # PDFops' negative control: remove only the supplier name from the
+        # split-header PDF text. `FROM` must not swallow the following
+        # `BILL TO` heading as the vendor (which used to give 0.90 + exit 0).
+        text = "\n".join(
+            [
+                "INVOICE",
+                "HS-2026-0417",
+                "Invoice Date: 2026-11-12",
+                "FROM",
+                "",
+                "BILL TO",
+                "",
+                "Northwind Studio",
+                "Subtotal",
+                "EUR 106.00",
+                "Tax (10%)",
+                "EUR 10.60",
+                "TOTAL",
+                "EUR 116.60",
+            ]
+        )
+        invoice = extract_invoice_from_text(text)
+        f = invoice.fields
+        self.assertEqual(f["invoice_no"].value, "HS-2026-0417")
+        self.assertNotEqual(f["vendor"].value, "BILL TO")
+        self.assertNotEqual(f["vendor"].value, "Northwind Studio")
+        self.assertNotIn("BILL TO", f["vendor"].evidence)
+        self.assertTrue(invoice.needs_review)
+        self.assertLess(f["vendor"].confidence, 0.6)
+
     def test_currency_symbol_is_low_confidence(self):
         text = "\n".join(
             [

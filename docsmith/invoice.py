@@ -228,6 +228,12 @@ _SPLIT_HEADER_LABEL_RE = re.compile(
     re.I,
 )
 _HEADER_INVOICE_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{2,29}$")
+_RECIPIENT_HEADING_RE = re.compile(
+    r"^\s*(?:bill(?:ed)?\s*-?\s*to|ship(?:ped)?\s*-?\s*to|sold\s*-?\s*to|"
+    r"deliver(?:y)?\s*-?\s*to|invoice\s*-?\s*to|remit\s*-?\s*to|"
+    r"recipient|buyer|client|customer)\s*:?\s*$",
+    re.I,
+)
 
 
 def _header_value_ok(label: str, value: str) -> bool:
@@ -245,6 +251,11 @@ def _header_value_ok(label: str, value: str) -> bool:
         and not _SPLIT_HEADER_LABEL_RE.match(value)
         and not _SPLIT_LABEL_RE.match(value)
         and not _amount_matches(value)
+        # A recipient heading ("BILL TO", "SHIP TO") after a bare FROM is
+        # not the supplier's name; a "Label: value" line is a different field.
+        and not _RECIPIENT_HEADING_RE.match(value)
+        and not value.endswith(":")
+        and not re.match(r"^[A-Za-z][A-Za-z /#.&()\-]{1,28}:\s*\S", value)
     )
 
 
