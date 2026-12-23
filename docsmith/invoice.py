@@ -648,6 +648,22 @@ _TAX_LABELS: Sequence[Tuple[str, float]] = (
     ("tax", 0.7),
 )
 
+#: A tax/VAT/GST label followed by one of these tokens is an identifier (a
+#: registration or tax number), not an amount.  E.g. "VAT ID: DEMO000042" or
+#: "Tax No: 12345" must never be read as tax = 42.00 / 12345.00.
+_TAX_IDENTIFIER_SUFFIX = re.compile(
+    r"^[\s\-_.:#/]*(?:id|ident(?:ifier)?|no\b|no\.|number|num\b|num\.|"
+    r"reg\b|reg\.|registration|reg(?:istration)?\s*(?:no\.?|num(?:ber)?|id)|"
+    r"code|in\b)",
+    re.I,
+)
+
+
+def _is_tax_identifier(low: str, start: int, length: int) -> bool:
+    """True when the matched tax/VAT/GST label introduces an identifier."""
+    tail = low[start + length:start + length + 40]
+    return bool(_TAX_IDENTIFIER_SUFFIX.match(tail))
+
 
 def _tax(lines: Sequence[str]) -> Tuple[InvoiceField, InvoiceField]:
     amount_field: Optional[InvoiceField] = None
@@ -659,6 +675,10 @@ def _tax(lines: Sequence[str]) -> Tuple[InvoiceField, InvoiceField]:
         for label, confidence in _TAX_LABELS:
             found = low.find(label)
             if found != -1 and _is_word(low, found, len(label)):
+                if _is_tax_identifier(low, found, len(label)):
+                    # "VAT ID: ...", "Tax No: ...", "GST registration ...":
+                    # the matched word names an identifier, not a tax amount.
+                    continue
                 position = found
                 label_confidence = confidence
                 break

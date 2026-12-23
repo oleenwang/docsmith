@@ -546,6 +546,37 @@ class InvoiceTests(unittest.TestCase):
         self.assertEqual(invoice.fields["tax_rate"].value, 20)
         self.assertTrue(any("tax amount" in warning for warning in invoice.warnings))
 
+    def test_tax_registration_identifiers_are_not_tax_amounts(self):
+        # Regression: "VAT ID: DEMO000042" used to make tax.value == 42.0
+        # while the real tax line ("Tax (10%) EUR 10.60") was ignored.
+        identifiers = (
+            "VAT ID: DEMO000042",
+            "VAT No: DEMO000042",
+            "VAT Number: DEMO000042",
+            "VAT registration number: DEMO000042",
+            "GSTIN: DEMO000042",
+            "Tax ID: DEMO000042",
+            "Tax number: DEMO000042",
+            "Tax reg. no: DEMO000042",
+        )
+        for identifier in identifiers:
+            with self.subTest(identifier=identifier):
+                text = "\n".join(
+                    [
+                        "Vendor: Example Supplies",
+                        "Invoice No: INV-1234",
+                        "Invoice Date: 2026-11-12",
+                        identifier,
+                        "Subtotal EUR 106.00",
+                        "Tax (10%) EUR 10.60",
+                        "TOTAL EUR 116.60",
+                    ]
+                )
+                invoice = extract_invoice_from_text(text)
+                self.assertEqual(invoice.fields["tax"].value, 10.6)
+                self.assertEqual(invoice.fields["tax_rate"].value, 10)
+                self.assertNotIn("DEMO000042", invoice.fields["tax"].evidence)
+
     def test_currency_symbol_is_low_confidence(self):
         text = "\n".join(
             [
