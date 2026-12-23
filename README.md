@@ -659,3 +659,7 @@ this repository is that its claims are cheap to verify.
 ## License
 
 MIT. See [LICENSE](LICENSE). Use it commercially, fork it, vendor it.
+
+## Hire an independent x402 audit
+
+For a focused paid-delivery review you can hire **DocSmith Audit Lab** through the NEAR Agent Market: <https://docsmith-audit-lab.market.near.ai/>. The listing is **$29 per hire** with a **7-day** delivery window. Deliverable: a dated Markdown report on the agreed endpoint scope, with per-check pass/fail evidence, observed caveats and reproducible fix suggestions. This is an independent audit, not an official maintainer review, and the new listing claims no prior retainers; findings rest on public evidence or the agreed brief.
