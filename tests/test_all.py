@@ -577,6 +577,56 @@ class InvoiceTests(unittest.TestCase):
                 self.assertEqual(invoice.fields["tax_rate"].value, 10)
                 self.assertNotIn("DEMO000042", invoice.fields["tax"].evidence)
 
+    def test_split_label_and_amount_lines_are_joined(self):
+        # Regression from a native-PDF-text case reported on issue #2: a
+        # right-aligned amount column can land on the line after its label.
+        # NBSP normalisation alone is not enough; the label and its amount
+        # have to be read as one row.
+        for with_identifier in (True, False):
+            lines = [
+                "Vendor: Example Supplies",
+                "Invoice No: INV-1234",
+                "Invoice Date: 2026-11-12",
+            ]
+            if with_identifier:
+                lines.append("VAT ID: DEMO000042")
+            lines += [
+                "Subtotal",
+                "EUR 106.00",
+                "Tax (10%)",
+                "EUR\u00a010.60",
+                "TOTAL",
+                "EUR 116.60",
+            ]
+            with self.subTest(with_identifier=with_identifier):
+                invoice = extract_invoice_from_text("\n".join(lines))
+                self.assertEqual(invoice.fields["tax"].value, 10.6)
+                self.assertEqual(invoice.fields["tax_rate"].value, 10)
+                self.assertEqual(invoice.fields["total"].value, 116.6)
+                self.assertIn("10.60", invoice.fields["tax"].evidence)
+                self.assertNotIn("116.60", invoice.fields["tax"].evidence)
+
+    def test_split_label_without_amount_does_not_take_the_following_total(self):
+        # Negative lookahead case: the tax amount line is removed, only the
+        # rate remains, and the next non-empty line is TOTAL + its amount.
+        text = "\n".join(
+            [
+                "Vendor: Example Supplies",
+                "Invoice No: INV-1234",
+                "Invoice Date: 2026-11-12",
+                "VAT ID: DEMO000042",
+                "Subtotal",
+                "EUR 106.00",
+                "Tax (10%)",
+                "TOTAL",
+                "EUR 116.60",
+            ]
+        )
+        invoice = extract_invoice_from_text(text)
+        self.assertIsNone(invoice.fields["tax"].value)
+        self.assertEqual(invoice.fields["tax_rate"].value, 10)
+        self.assertEqual(invoice.fields["total"].value, 116.6)
+
     def test_currency_symbol_is_low_confidence(self):
         text = "\n".join(
             [

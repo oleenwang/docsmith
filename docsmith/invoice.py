@@ -112,7 +112,7 @@ def extract_invoice(path: Any, pdf_engine: str = "native") -> Invoice:
 
 def extract_invoice_from_text(text: str) -> Invoice:
     """Run the invoice rules over already-extracted ``text``."""
-    lines = text.splitlines()
+    lines = _join_split_label_amounts(text.splitlines())
     warnings: List[str] = []
 
     fields: Dict[str, InvoiceField] = {
@@ -195,6 +195,56 @@ def _first_number_after(line: str, position: int) -> Optional[float]:
         if start >= position:
             return value
     return None
+
+
+_SPLIT_LABEL_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:grand\s+|invoice\s+|sales\s+|sub\s*-?\s*)?total(?:\s+amount(?:\s+due)?)?"
+    r"|amount\s+due|balance\s+due|sub\s*-?\s*total"
+    r"|(?:sales\s+|tax\s+)?amount"
+    r"|sales\s+tax|tax|vat|gst"
+    r")\s*(?:\(?\s*\d{1,2}(?:\.\d+)?\s*%\s*\)?)?\s*[:.\-]?\s*$",
+    re.I,
+)
+
+
+def _looks_like_amount_line(line: str) -> bool:
+    """True when ``line`` is only one amount, optionally with a currency marker."""
+    if len(_amount_matches(line)) != 1:
+        return False
+    rest = re.sub(
+        r"\b(?:" + "|".join(_CURRENCY_CODES) + r")\b", " ", line.strip(), flags=re.I
+    )
+    rest = rest.strip(" \t:;.")
+    return bool(re.fullmatch(r"[\(\-]?[$€£₹¥]?\s*-?\d[\d,.\u00a0]*\)?", rest))
+
+
+def _join_split_label_amounts(lines: Sequence[str]) -> List[str]:
+    """Re-join label lines and amount lines split by column-style PDF text.
+
+    Some PDF extractors emit a table row as two separate lines: the label (e.g.
+    ``Tax (10%)``) and then its right-aligned amount (``EUR 10.60``).  Only a
+    line that is *exactly* a total/tax label (with no amount of its own) is
+    joined, and only to the next non-empty line when that line is *only* an
+    amount with an optional currency marker.  A following ``TOTAL EUR 116.60``
+    is not amount-only, so a removed tax amount never borrows the total.
+    """
+    out: List[str] = []
+    index = 0
+    total = len(lines)
+    while index < total:
+        line = lines[index]
+        if _SPLIT_LABEL_RE.match(line) and not _amount_matches(line):
+            probe = index + 1
+            while probe < total and not lines[probe].strip():
+                probe += 1
+            if probe < total and _looks_like_amount_line(lines[probe]):
+                out.append(line.rstrip() + " " + lines[probe].strip())
+                index = probe + 1
+                continue
+        out.append(line)
+        index += 1
+    return out
 
 
 def _clean(value: str) -> str:
