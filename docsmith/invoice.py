@@ -219,6 +219,35 @@ def _looks_like_amount_line(line: str) -> bool:
     return bool(re.fullmatch(r"[\(\-]?[$€£₹¥]?\s*-?\d[\d,.\u00a0]*\)?", rest))
 
 
+_SPLIT_HEADER_LABEL_RE = re.compile(
+    r"^\s*(?P<label>"
+    r"invoice(?:\s*(?:no\.?|num(?:ber)?|#))?"
+    r"|inv\s*(?:no\.?|num(?:ber)?|#)?"
+    r"|from|invoiced\s+by|bill(?:ed)?\s+from"
+    r")\s*[:.\-]?\s*$",
+    re.I,
+)
+_HEADER_INVOICE_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/\-]{2,29}$")
+
+
+def _header_value_ok(label: str, value: str) -> bool:
+    """Whether the line after a standalone header label is its value."""
+    value = value.strip()
+    if not value:
+        return False
+    is_invoice_label = label.lower().startswith(("invoice", "inv"))
+    if is_invoice_label:
+        # An invoice identifier: a compact token that contains a digit
+        # ("HS-2026-0417", "INV-2041"); never the next label.
+        return bool(_HEADER_INVOICE_VALUE_RE.match(value)) and any(ch.isdigit() for ch in value)
+    return (
+        any(ch.isalpha() for ch in value)
+        and not _SPLIT_HEADER_LABEL_RE.match(value)
+        and not _SPLIT_LABEL_RE.match(value)
+        and not _amount_matches(value)
+    )
+
+
 def _join_split_label_amounts(lines: Sequence[str]) -> List[str]:
     """Re-join label lines and amount lines split by column-style PDF text.
 
@@ -234,6 +263,17 @@ def _join_split_label_amounts(lines: Sequence[str]) -> List[str]:
     total = len(lines)
     while index < total:
         line = lines[index]
+        header = _SPLIT_HEADER_LABEL_RE.match(line)
+        if header and not _amount_matches(line):
+            probe = index + 1
+            while probe < total and not lines[probe].strip():
+                probe += 1
+            if probe < total and _header_value_ok(header.group("label"), lines[probe]):
+                # Header labels may rely on a colon for a confident match
+                # ("FROM: Harbour Supplies Ltd" -> 0.90 rather than 0.50).
+                out.append(line.rstrip().rstrip(":.- ") + ": " + lines[probe].strip())
+                index = probe + 1
+                continue
         if _SPLIT_LABEL_RE.match(line) and not _amount_matches(line):
             probe = index + 1
             while probe < total and not lines[probe].strip():

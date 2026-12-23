@@ -627,6 +627,46 @@ class InvoiceTests(unittest.TestCase):
         self.assertEqual(invoice.fields["tax_rate"].value, 10)
         self.assertEqual(invoice.fields["total"].value, 116.6)
 
+    def test_split_header_invoice_and_from_lines(self):
+        # PDFops' table on issue #2: native-PDF text has `INVOICE` on its own
+        # line and `FROM` on its own line. Header labels were not joined, so
+        # invoice_no stayed null and the FROM line got only heuristic vendor
+        # confidence. Join `INVOICE` to the following identifier and `FROM` to
+        # the following name with a colon (so the vendor match is confident).
+        text = "\n".join(
+            [
+                "INVOICE",
+                "HS-2026-0417",
+                "Invoice Date: 2026-11-12",
+                "FROM",
+                "Harbour Supplies Ltd",
+                "Subtotal",
+                "EUR 106.00",
+                "Tax (10%)",
+                "EUR 10.60",
+                "TOTAL",
+                "EUR 116.60",
+            ]
+        )
+        invoice = extract_invoice_from_text(text)
+        f = invoice.fields
+        self.assertEqual(f["invoice_no"].value, "HS-2026-0417")
+        self.assertGreaterEqual(f["invoice_no"].confidence, 0.9)
+        self.assertEqual(f["vendor"].value, "Harbour Supplies Ltd")
+        self.assertGreaterEqual(f["vendor"].confidence, 0.9)
+        self.assertEqual(f["tax"].value, 10.6)
+        self.assertEqual(f["tax_rate"].value, 10)
+        self.assertEqual(f["total"].value, 116.6)
+        self.assertEqual(f["date"].value, "2026-11-12")
+        self.assertFalse(invoice.needs_review)
+
+    def test_split_header_label_does_not_take_a_label_as_value(self):
+        # A bare `FROM` or `INVOICE` must not swallow the next label.
+        text = "\n".join(["INVOICE", "SUMMARY", "FROM", "TOTAL EUR 116.60"])
+        invoice = extract_invoice_from_text(text)
+        self.assertIsNone(invoice.fields["invoice_no"].value)
+        self.assertNotEqual(invoice.fields["vendor"].value, "TOTAL EUR 116.60")
+
     def test_currency_symbol_is_low_confidence(self):
         text = "\n".join(
             [
