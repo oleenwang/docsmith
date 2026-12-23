@@ -849,6 +849,132 @@ _STOP_HINTS = (
 )
 _SKIP_ROW_HINTS = _STOP_HINTS + ("invoice", "date", "ref", "number")
 
+# A native-PDF table can expose every column heading as its own text line
+# (``DESCRIPTION`` / ``QTY`` / ``UNIT`` / ``AMOUNT``).  Those lines are not a
+# single table header line, so the single-line rule above cannot see them.
+_COLUMN_HEADER_ROLES = {
+    "description": "description",
+    "item": "description",
+    "item description": "description",
+    "product": "description",
+    "service": "description",
+    "particulars": "description",
+    "qty": "qty",
+    "quantity": "qty",
+    "hours": "qty",
+    "unit": "unit",
+    "unit price": "unit",
+    "unit cost": "unit",
+    "price": "unit",
+    "rate": "unit",
+    "amount": "amount",
+    "line amount": "amount",
+    "line total": "amount",
+}
+_PLAIN_QUANTITY_RE = re.compile(r"^\d+(?:\.\d+)?$")
+_ROW_RECONCILIATION_TOLERANCE = 0.011
+
+
+def _column_header_role(line: str) -> Optional[str]:
+    """Role of a pure column-heading line, or ``None`` for data lines."""
+    label = re.sub(r"\s+", " ", line.strip().lower()).strip(".:")
+    return _COLUMN_HEADER_ROLES.get(label)
+
+
+def _split_column_header(
+    lines: Sequence[str], start: int
+) -> Optional[Tuple[int, List[str]]]:
+    """Find three column labels after a standalone description heading.
+
+    Preconditions: ``lines[start]`` is the description heading.  Postconditions:
+    the returned index is the last heading line and the returned roles are
+    exactly ``qty``, ``unit`` and ``amount`` in the order printed, or ``None``
+    when the lines do not form such a header.
+    """
+    if _column_header_role(lines[start]) != "description":
+        return None
+    roles: List[str] = []
+    index = start + 1
+    last = start
+    while index < len(lines) and len(roles) < 3:
+        if not lines[index].strip():
+            index += 1
+            continue
+        role = _column_header_role(lines[index])
+        if role is None or role == "description":
+            return None
+        roles.append(role)
+        last = index
+        index += 1
+    if sorted(roles) != ["amount", "qty", "unit"]:
+        return None
+    return last, roles
+
+
+def _validated_split_rows(
+    lines: Sequence[str], header_end: int, roles: Sequence[str]
+) -> Optional[Tuple[int, bool]]:
+    """Count rows whose quantity x unit price reconciles with the row amount.
+
+    Preconditions: the lines after ``header_end`` are data cells in ``roles``
+    order until a totals label.  Postconditions: returns ``(count, matched
+    subtotal)`` only when *every* row group is complete, each row's arithmetic
+    reconciles within one cent, and (when a single printed subtotal exists) the
+    row amounts sum to it.  Any missing or inconsistent cell returns ``None``:
+    the caller must then leave the count unknown instead of guessing.
+    """
+    body: List[str] = []
+    for following in lines[header_end + 1:]:
+        if not following.strip():
+            continue
+        if any(stop in following.lower() for stop in _STOP_HINTS):
+            break
+        body.append(following.strip())
+    if not body or len(body) % 4 != 0:
+        return None
+
+    count = 0
+    total = 0.0
+    for offset in range(0, len(body), 4):
+        description = body[offset]
+        cells = body[offset + 1:offset + 4]
+        if (
+            not re.search(r"[A-Za-z]", description)
+            or _looks_like_amount_line(description)
+            or _column_header_role(description) is not None
+        ):
+            return None
+        row: Dict[str, float] = {}
+        for role, raw in zip(roles, cells):
+            if role == "qty":
+                if not _PLAIN_QUANTITY_RE.match(raw):
+                    return None
+                row["qty"] = float(raw)
+                continue
+            if not _looks_like_amount_line(raw):
+                return None
+            matches = _amount_matches(raw)
+            if len(matches) != 1:
+                return None
+            row[role] = matches[0][0]
+        if abs(row["qty"] * row["unit"] - row["amount"]) > _ROW_RECONCILIATION_TOLERANCE:
+            return None
+        total += row["amount"]
+        count += 1
+
+    subtotal: Optional[float] = None
+    for line in lines[header_end + 1:]:
+        low = line.lower()
+        if "subtotal" in low or "sub total" in low or "sub-total" in low:
+            matches = _amount_matches(line)
+            if len(matches) == 1:
+                subtotal = matches[0][0]
+            break
+    matched_subtotal = subtotal is not None and abs(total - subtotal) <= _ROW_RECONCILIATION_TOLERANCE
+    if subtotal is not None and not matched_subtotal:
+        return None
+    return count, matched_subtotal
+
 
 def _line_items(lines: Sequence[str]) -> InvoiceField:
     for index, line in enumerate(lines):
@@ -873,6 +999,34 @@ def _line_items(lines: Sequence[str]) -> InvoiceField:
             confidence=0.8,
             evidence=line.strip(),
             note=f"counted non-empty rows after the item header at line {index + 1}",
+        )
+
+    for index, line in enumerate(lines):
+        if _column_header_role(line) != "description":
+            continue
+        header = _split_column_header(lines, index)
+        if header is None:
+            continue
+        header_end, roles = header
+        parsed = _validated_split_rows(lines, header_end, roles)
+        if parsed is None:
+            return _missing(
+                "line_items",
+                "split column header found but the item rows could not be validated",
+            )
+        count, matched_subtotal = parsed
+        heading = " | ".join(
+            item.strip() for item in lines[index:header_end + 1] if item.strip()
+        )
+        note = "counted rows whose quantity x unit price reconciled with the row amount"
+        if matched_subtotal:
+            note += " and with the printed subtotal"
+        return InvoiceField(
+            name="line_items",
+            value=count,
+            confidence=0.85 if matched_subtotal else 0.75,
+            evidence=heading,
+            note=note,
         )
 
     fallback = 0

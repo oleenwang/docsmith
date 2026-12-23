@@ -698,6 +698,81 @@ class InvoiceTests(unittest.TestCase):
         self.assertTrue(invoice.needs_review)
         self.assertLess(f["vendor"].confidence, 0.6)
 
+    def _split_column_invoice_text(self, qty="4", amount="EUR\u00a074.00"):
+        # PDFops' native-PDF text: the column headings and each cell are
+        # separate text lines, separated by blank lines; currency uses NBSP.
+        return "\n".join(
+            [
+                "INVOICE",
+                "HS-2026-0417",
+                "Invoice Date: 2026-11-12",
+                "FROM",
+                "Harbour Supplies Ltd",
+                "DESCRIPTION",
+                "",
+                "QTY",
+                "",
+                "UNIT",
+                "",
+                "AMOUNT",
+                "",
+                "Packing tape, carton of 36",
+                "",
+                qty,
+                "",
+                "EUR\u00a018.50",
+                "",
+                amount,
+                "",
+                "Courier box, large",
+                "",
+                "10",
+                "",
+                "EUR\u00a03.20",
+                "",
+                "EUR\u00a032.00",
+                "",
+                "Subtotal",
+                "EUR\u00a0106.00",
+                "Tax (10%)",
+                "EUR\u00a010.60",
+                "TOTAL",
+                "EUR\u00a0116.60",
+            ]
+        )
+
+    def test_split_column_header_line_items_are_validated(self):
+        # Regression from PDFops' PDF text on issue #2: with one column header
+        # per line, no row had two amounts on a single line, so line_items was
+        # null. Two rows reconcile with the printed subtotal: 4*18.50=74.00
+        # and 10*3.20=32.00, and 74.00+32.00=106.00.
+        invoice = extract_invoice_from_text(self._split_column_invoice_text())
+        field = invoice.fields["line_items"]
+        self.assertEqual(field.value, 2)
+        self.assertGreaterEqual(field.confidence, REVIEW_THRESHOLD)
+        self.assertEqual(invoice.fields["total"].value, 116.6)
+        self.assertFalse(invoice.needs_review)
+
+    def test_split_column_row_without_quantity_leaves_count_unknown(self):
+        # PDFops' negative control: drop only the standalone "4". The first
+        # row is now incomplete and no longer arithmetic-checkable, so the
+        # row count must stay unknown rather than silently reporting one.
+        text = self._split_column_invoice_text(qty="")
+        text = text.replace("Packing tape, carton of 36\n\n\n", "Packing tape, carton of 36\n\n")
+        invoice = extract_invoice_from_text(text)
+        field = invoice.fields["line_items"]
+        self.assertIsNone(field.value)
+        self.assertEqual(field.confidence, 0.0)
+
+    def test_split_column_row_with_inconsistent_arithmetic_is_not_counted(self):
+        # 4 * 18.50 is 74.00, not 75.00; the printed subtotal (106.00) also
+        # no longer equals the row amounts. Do not report a validated count.
+        text = self._split_column_invoice_text(amount="EUR\u00a075.00")
+        invoice = extract_invoice_from_text(text)
+        field = invoice.fields["line_items"]
+        self.assertIsNone(field.value)
+        self.assertEqual(field.confidence, 0.0)
+
     def test_currency_symbol_is_low_confidence(self):
         text = "\n".join(
             [
