@@ -393,6 +393,16 @@ class TableTests(unittest.TestCase):
         table = parse_table("name,name,,Name\n1,2,3,4\n")
         self.assertEqual(table.header, ["name", "name_2", "column_3", "Name_3"])
 
+    def test_duplicate_header_does_not_shadow_an_existing_suffix(self):
+        for header, expected in [
+            ("item,item,item_2", ["item", "item_3", "item_2"]),
+            ("Item_2,item,Item", ["Item_2", "item", "Item_3"]),
+        ]:
+            with self.subTest(header=header):
+                table = parse_table(header + "\nleft,middle,right\n")
+                self.assertEqual(table.header, expected)
+                self.assertEqual(table.to_dicts(), [dict(zip(expected, ["left", "middle", "right"]))])
+
     def test_numeric_columns_are_coerced_with_stats(self):
         table = parse_table("qty,price\n2,9.99\n3,12.50\n")
         self.assertEqual(table.rows, [[2, 9.99], [3, 12.5]])

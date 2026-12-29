@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format loosely
 follows Keep a Changelog; the project uses semantic versioning.
 
+## Unreleased
+
+### Fixed
+
+- Table header deduplication preserves existing suffixed names (such as `item_2`)
+  so converting rows to dictionaries no longer drops a column.
+
 ## 0.2.0 - 2026-12-13
 
 ### Added

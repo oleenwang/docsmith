@@ -253,13 +253,22 @@ def _normalize_cell(cell: Any) -> Optional[str]:
 
 
 def _unique_headers(header: Sequence[Any]) -> List[str]:
+    bases = [
+        _WHITESPACE_RUN.sub(" ", str(raw or "")).strip() or f"column_{index + 1}"
+        for index, raw in enumerate(header)
+    ]
+    # A generated suffix must not claim an existing column's name, even later in the file.
+    reserved = {base.lower() for base in bases}
     names: List[str] = []
     seen: Dict[str, int] = {}
-    for index, raw in enumerate(header):
-        base = _WHITESPACE_RUN.sub(" ", str(raw or "")).strip() or f"column_{index + 1}"
+    for base in bases:
         key = base.lower()
-        seen[key] = seen.get(key, 0) + 1
-        names.append(base if seen[key] == 1 else f"{base}_{seen[key]}")
+        suffix = seen.get(key, 0) + 1
+        if suffix > 1:
+            while f"{key}_{suffix}" in reserved:
+                suffix += 1
+        seen[key] = suffix
+        names.append(base if suffix == 1 else f"{base}_{suffix}")
     return names
 
 
